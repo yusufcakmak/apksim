@@ -139,6 +139,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   that logs `[apksim] exit 134: native abort: MESSAGE` (the message from `android_set_abort_message`, a C++ uncaught
   exception's text): before, a native abort ended the process with nothing after the library's own line (issue 477).
   Mac only (Linux has no such line yet). It replaces the JVM's own SIGABRT disposition, so a JVM-internal abort prints it too.
+- POSIX timers on macOS support Android LP64 `timer_create`, `timer_settime`, `timer_gettime`
+  and `timer_delete` with SIGEV_NONE or SIGEV_THREAD. Up to 64 timers can be active. Callbacks
+  run serially on a detached thread per notifying timer. Missed periods coalesce. Realtime and
+  monotonic are supported, with boottime approximated by monotonic. Signal delivery is unsupported.
+  Run `python3 scripts/posix-timer-check.py` after `scripts/build-native.sh`.
 - Unnamed POSIX semaphores (issue 848): `sem_init`, `sem_destroy`, `sem_post`, `sem_wait`, `sem_trywait`,
   `sem_timedwait` (a CLOCK_REALTIME deadline), `sem_timedwait_monotonic_np`, `sem_clockwait` (realtime or monotonic)
   and `sem_getvalue`. Bionic's `sem_t` is 16 bytes and only int-aligned, so it holds a pointer (`shell_of`, as for

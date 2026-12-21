@@ -292,11 +292,18 @@ final class SimKeyStore {
   }
 
   private static void requireSoftwareSpec(KeyGenParameterSpec spec) throws InvalidAlgorithmParameterException {
+    if (spec.getAttestationChallenge() != null) {
+      throw new InvalidAlgorithmParameterException("APKSim cannot attest software keys");
+    }
+  }
+
+  // Report unavailable hardware at generation. No key is created on either failure.
+  private static void checkHardware(KeyGenParameterSpec spec) {
     if (spec.isStrongBoxBacked()) {
       throw new android.security.keystore.StrongBoxUnavailableException("APKSim has no StrongBox");
     }
     if (spec.getAttestationChallenge() != null) {
-      throw new InvalidAlgorithmParameterException("APKSim cannot attest software keys");
+      throw new java.security.ProviderException("APKSim cannot attest software keys");
     }
   }
 
@@ -322,6 +329,7 @@ final class SimKeyStore {
     @Override
     protected void engineInit(AlgorithmParameterSpec params, SecureRandom r) throws InvalidAlgorithmParameterException {
       if (!(params instanceof KeyGenParameterSpec s)) throw new InvalidAlgorithmParameterException("need a KeyGenParameterSpec");
+      spec = null;
       requireSoftwareSpec(s);
       spec = s;
       if (r != null) random = r;
@@ -334,6 +342,8 @@ final class SimKeyStore {
 
     @Override
     protected SecretKey engineGenerateKey() {
+      if (spec == null) throw new IllegalStateException("initialize with a KeyGenParameterSpec first");
+      checkHardware(spec);
       int bits = spec.getKeySize() > 0 ? spec.getKeySize() : algorithm.equals("AES") ? 256 : 256;
       byte[] bytes = new byte[bits / 8];
       random.nextBytes(bytes);
@@ -364,12 +374,13 @@ final class SimKeyStore {
     @Override
     public void initialize(AlgorithmParameterSpec params, SecureRandom random) throws InvalidAlgorithmParameterException {
       if (!(params instanceof KeyGenParameterSpec s)) throw new InvalidAlgorithmParameterException("need a KeyGenParameterSpec");
-      requireSoftwareSpec(s);
       spec = s;
     }
 
     @Override
     public KeyPair generateKeyPair() {
+      if (spec == null) throw new IllegalStateException("initialize with a KeyGenParameterSpec first");
+      checkHardware(spec);
       try {
         java.security.KeyPairGenerator g = java.security.KeyPairGenerator.getInstance(algorithm);
         AlgorithmParameterSpec inner = spec.getAlgorithmParameterSpec();

@@ -2812,11 +2812,11 @@ thrd_yield	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere
 time	c	host-same	host-same
 timegm	c	host-same	host-same
 timelocal	c	host-same	host-same
-timer_create	c	missing	host-same
-timer_delete	c	missing	host-same
+timer_create	c	shim	host-same
+timer_delete	c	shim	host-same
 timer_getoverrun	c	missing	host-same
-timer_gettime	c	missing	host-same
-timer_settime	c	missing	host-same
+timer_gettime	c	shim	host-same
+timer_settime	c	shim	host-same
 timerfd_create	c	shim	host-same
 timerfd_gettime	c	missing	host-same
 timerfd_settime	c	shim	host-same

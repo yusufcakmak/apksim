@@ -3,6 +3,7 @@
 <p align="center">
   <a href="https://github.com/aglose/apksim/releases"><img src="https://img.shields.io/github/v/release/aglose/apksim" alt="Latest release"></a>
   <a href="#flutter-release-apks"><img src="https://img.shields.io/badge/Flutter%20ARM64%20release-partial%20support-d97706?logo=flutter" alt="Partial Flutter support for ARM64 release APKs on Apple Silicon"></a>
+  <a href="#google-play-support"><img src="https://img.shields.io/badge/Google%20Play-emulator%20required-2468a2?logo=googleplay" alt="Google Play support requires a Google Play emulator"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 license"></a>
   <a href="https://apksim.dev/latest/"><img src="https://img.shields.io/badge/docs-apksim.dev-6750a4" alt="Documentation"></a>
 </p>
@@ -153,7 +154,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter is experimental on Apple Silicon in this fork. See [Flutter release APKs](#flutter-release-apks).
+- All apps run on Android 17. The local runtime has no Google Play services ([emulator support](#google-play-support)), and apksim simulates the camera and sensors. Flutter is experimental on Apple Silicon in this fork. See [Flutter release APKs](#flutter-release-apks).
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
@@ -191,12 +192,10 @@ macOS sandbox. App data is temporary by default. Outside those folders you can a
 `APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk` to use the checkout's normal state directory.
 
 **Partial support on Apple Silicon.** The Flutter 3.50.2 counter passed local checks for text input,
-list scrolling and rotation. Two additional release APKs reached interactive screens, including a phone
-number form. The form enabled Continue after two digits. No number was submitted.
+list scrolling and rotation. For plugins that depend on Google Play, see [Google Play support](#google-play-support).
 
 The [test keystore](docs/internals/control-commands.md) supports RSA key wrapping for Flutter Secure Storage.
-Use test data only. Keys are stored in plaintext. Device registration timed out in one app on apksim.
-Use a Google Play emulator to check service-dependent flows.
+Use test data only. Keys are stored in plaintext.
 
 This mode uses Flutter's
 deprecated Impeller opt-out. It requires an engine with the software backend and the supported FlutterJNI
@@ -204,7 +203,55 @@ signature. Native EGL, Vulkan, debug/JIT, external textures and plugins requirin
 this experiment. The JVM and Dart VM share a process. An intermittent JVM crash occurred during development.
 See the [test procedure](docs/internals/native.md#experimental-flutter-software-rendering).
 
-### Play Billing and Google services
+### Device Compatibility Report
+
+`scripts/flutter-run.sh` prints the path to a live JSON report on launch. For other APKs use
+`./apksim device-report app.apk`. Set `APKSIM_DEVICE_REPORT` to a new file path to choose where it goes.
+Set it to `0` to disable automatic reporting in the Flutter helper.
+
+The report counts observed log lines for rendering, plugins, native calls and service failures.
+Empty checks mean no matching evidence. To include Android app logs, opt into `APKSIM_LOGCAT=1`.
+This exposes raw app logs on stderr, which may contain sensitive information. The JSON contains
+only predefined labels and counts. Use `python3 scripts/device-report.py < launch.log` for an existing log.
+
+Use `gaps services` for framework call counts and `./apksim compat app.apk` for a pre-launch scan.
+
+### Google Play support
+
+**Real Google Play services require a running Android Emulator with a Google Play system image.**
+APKSim launches the full APK on that emulator. The local JVM runtime runs independently of Android
+and has no Play Store, Google accounts or Play Integrity provider.
+
+| Workflow | Where it runs | What was verified |
+| --- | --- | --- |
+| Standard Play Integrity | Google Play emulator | Service connection, SDK request and app-reported token receipt on Android 14 |
+| Play Billing | Google Play emulator | Billing service discovery and app launch |
+| Local billing catalog | APKSim JVM | Test product lookup with no purchases |
+
+#### Play Integrity on an Android Emulator
+
+To test an APK that already calls Google's Standard Integrity API, select a running Google Play AVD
+from `adb devices`. Install Android SDK platform-tools and build-tools and set `ANDROID_HOME` if needed.
+
+```bash
+./apksim play-integrity emulator-5554 app-release.apk > integrity.json
+```
+
+This command checks for Play services and the Play Store's Standard Integrity service, installs the
+APK with `adb install -r`, stops the app and launches it on the **selected AVD**. Existing app data is
+preserved. Use a fresh AVD for first-registration tests. The app and its requests stay on Android.
+Replace `emulator-5554` with your emulator serial.
+
+The report counts matching lines from the new app process. The default observation window is 45 seconds.
+Set `APKSIM_PLAY_SECONDS` from 1 to 300 to change it. A zero exit status means the observation completed.
+SDK warm-up and connection are separate from a token request. An instrumented app can log
+`[apksim-integrity] token-received` when its callback receives a nonempty token or
+`[apksim-integrity] token-failed` on failure. Without these markers, token receipt remains
+unobserved. Keep actual tokens out of logs. The command cannot determine the
+[server-side verdict](https://developer.android.com/google/play/integrity/standard).
+An app installed through adb can produce different verdicts from a Play-distributed build.
+
+#### Play Billing and Google services
 
 For paywall UI tests, pass a JSON array of Android ProductDetails objects with the IDs and base plans
 your app requests. Keep these test values separate from a production catalog. The app may still access
@@ -221,6 +268,6 @@ rejects purchases. It provides no Google account, tokens, receipts or subscripti
 
 To exercise real Google services, start an Android Emulator with a Google Play image, sign in to the
 Play Store with a license tester account and select its serial from `adb devices`. Run
-`scripts/play-run.sh emulator-5586 app-release.apk` with your own serial. This installs or updates the
+`scripts/play-run.sh emulator-5554 app-release.apk` with your own serial. This installs or updates the
 APK on the selected AVD, preserving its app data. Its accounts and storage are separate from APKSim.
 The helper checks service discovery and launches the app. It does not initiate a purchase.

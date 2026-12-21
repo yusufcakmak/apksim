@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # Launch the same APK on a running, explicitly chosen Google Play AVD.
 set -euo pipefail
+mode=billing
+if [[ "${1:-}" == --integrity ]]; then
+  mode=integrity
+  shift
+  seconds="${APKSIM_PLAY_SECONDS:-45}"
+  [[ "$seconds" =~ ^[1-9][0-9]{0,2}$ && "$seconds" -le 300 ]] || { echo "APKSIM_PLAY_SECONDS must be 1..300" >&2; exit 2; }
+fi
 if [[ $# != 2 || ! "$1" =~ ^emulator-[0-9]+$ || ! -f "$2" ]]; then
-  echo "Usage: scripts/play-run.sh emulator-PORT app.apk" >&2
+  echo "Usage: scripts/play-run.sh [--integrity] emulator-PORT app.apk" >&2
   exit 2
 fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
@@ -26,6 +33,26 @@ for service in com.google.android.gms com.android.vending; do
     exit 1
   }
 done
+if [[ "$mode" == integrity ]]; then
+  # Keep token generation and the entire app session on the same Android device.
+  action=com.google.android.play.core.expressintegrityservice.BIND_EXPRESS_INTEGRITY_SERVICE
+  if ! grep -q 'com.android.vending/' <<<"$(device shell cmd package query-services --brief -a "$action" -p com.android.vending)"; then
+    echo "Standard Play Integrity service unavailable on $serial" >&2
+    exit 1
+  fi
+  echo "Standard Play Integrity service found on $serial. Installing the APK on that AVD." >&2
+  device install -r "$2" >&2
+  start="$(device shell date +%s.%3N | tr -d '\r')"
+  [[ "$start" =~ ^[0-9]+[.][0-9]+$ ]] || { echo "Invalid Android clock" >&2; exit 1; }
+  device shell am start -S -W -n "'$package/$activity'" >&2
+  pid="$(device shell pidof "$package" | tr -d '\r')"
+  [[ "$pid" =~ ^[0-9]+$ ]] || { echo "Could not identify the app process" >&2; exit 1; }
+  echo "Observing startup for ${seconds}s. Keep the app open." >&2
+  sleep "$seconds"
+  [[ "$(device shell pidof "$package" | tr -d '\r')" == "$pid" ]] || { echo "App exited or restarted" >&2; exit 1; }
+  device logcat -d -T "$start" --pid="$pid" | python3 -I "$(dirname "$0")/device-report.py" --play-log
+  exit
+fi
 echo "Google Play services and Play Store enabled on $serial"
 if ! grep -q 'com.android.vending/' <<<"$(device shell cmd package query-services --brief -a com.android.vending.billing.InAppBillingService.BIND -p com.android.vending)"; then
   echo "The Play Store billing service is unavailable on $serial" >&2
