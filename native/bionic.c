@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <malloc/malloc.h>
@@ -16,6 +17,9 @@
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
+#if __has_include(<os/os_sync_wait_on_address.h>)
+#include <os/os_sync_wait_on_address.h>
+#endif
 #include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -604,6 +608,38 @@ static pthread_mutex_t *host_mutex(void *m) {
   return atomic_load(&s->host);
 }
 
+// An LMDB lock file can outlive the JVM. Never put a host pointer in a process-shared mutex.
+// Keep a marker and a 32-bit lock word inside bionic's 40-byte mutex, even at 4-byte alignment.
+#define SHARED_TAG ((void *)(uintptr_t)0x41504b53494d0001ULL)
+#define SHARED_ATTR (1L << 16)
+typedef struct { Shell tag; _Atomic uint32_t held; } SharedMutex;
+
+static SharedMutex *shared_mutex(void *m) {
+  Shell *s = shell_of(m);
+  return atomic_load(&s->host) == SHARED_TAG ? (SharedMutex *)s : NULL;
+}
+
+static int shared_lock(SharedMutex *s, int try_only) {
+  while (atomic_exchange_explicit(&s->held, 1, memory_order_acquire)) {
+    if (try_only) return d2a_errno(EBUSY);
+#if __has_include(<os/os_sync_wait_on_address.h>)
+    if (__builtin_available(macOS 14.4, *)) {
+      if (os_sync_wait_on_address(&s->held, 1, sizeof s->held, OS_SYNC_WAIT_ON_ADDRESS_SHARED) >= 0
+          || errno == EINTR || errno == EAGAIN) continue;
+    }
+#endif
+    nanosleep(&(struct timespec){0, 1000000}, NULL);
+  }
+  return 0;
+}
+
+static int s_mutexattr_setpshared(long *a, int value) {
+  if (value != 0 && value != 1) return EINVAL;
+  *a = (*a & ~SHARED_ATTR) | (value ? SHARED_ATTR : 0);
+  return 0;
+}
+static int s_mutexattr_getpshared(const long *a, int *value) { *value = !!(*a & SHARED_ATTR); return 0; }
+
 static int s_mutexattr_init(long *a) { *a = 0; return 0; }
 static int s_mutexattr_destroy(long *a) { return 0; }
 // The type in the low byte, as bionic's; the protocol (0 PTHREAD_PRIO_NONE, 1 INHERIT) is remembered only.
@@ -611,11 +647,18 @@ static int s_mutexattr_settype(long *a, int t) { *a = (*a & ~0xffL) | t; return 
 static int s_mutexattr_gettype(long *a, int *t) { *t = (int)(*a & 0xff); return 0; }
 static int s_mutexattr_setprotocol(long *a, int p) {
   if (p < 0 || p > 1) return EINVAL;  // 22 on both
-  *a = (*a & 0xff) | (long)p << 8;
+  *a = (*a & ~0xff00L) | (long)p << 8;
   return 0;
 }
-static int s_mutexattr_getprotocol(long *a, int *p) { *p = (int)(*a >> 8); return 0; }
+static int s_mutexattr_getprotocol(long *a, int *p) { *p = (int)((*a >> 8) & 0xff); return 0; }
 static int s_mutex_init(void *m, long *attr) {
+  if (attr && (*attr & SHARED_ATTR)) {
+    if (*attr & 0xff) return d2a_errno(ENOTSUP);
+    SharedMutex *s = (SharedMutex *)shell_of(m);
+    atomic_init(&s->held, 0);
+    atomic_init(&s->tag.host, SHARED_TAG);
+    return 0;
+  }
   pthread_mutex_t *n = malloc(sizeof *n);
   pthread_mutexattr_t a;
   pthread_mutexattr_init(&a);
@@ -627,6 +670,12 @@ static int s_mutex_init(void *m, long *attr) {
   return r;
 }
 static int s_mutex_destroy(void *m) {
+  SharedMutex *s = shared_mutex(m);
+  if (s) {
+    if (atomic_load(&s->held)) return d2a_errno(EBUSY);
+    atomic_store(&s->tag.host, NULL);
+    return 0;
+  }
   void *h = atomic_exchange(&shell_of(m)->host, NULL);
   if (!is_static_init(h)) {
     pthread_mutex_destroy(h);
@@ -634,9 +683,24 @@ static int s_mutex_destroy(void *m) {
   }
   return 0;
 }
-static int s_mutex_lock(void *m) { return d2a_errno(pthread_mutex_lock(host_mutex(m))); }
-static int s_mutex_trylock(void *m) { return d2a_errno(pthread_mutex_trylock(host_mutex(m))); }
-static int s_mutex_unlock(void *m) { return d2a_errno(pthread_mutex_unlock(host_mutex(m))); }
+static int s_mutex_lock(void *m) {
+  SharedMutex *s = shared_mutex(m);
+  return s ? shared_lock(s, 0) : d2a_errno(pthread_mutex_lock(host_mutex(m)));
+}
+static int s_mutex_trylock(void *m) {
+  SharedMutex *s = shared_mutex(m);
+  return s ? shared_lock(s, 1) : d2a_errno(pthread_mutex_trylock(host_mutex(m)));
+}
+static int s_mutex_unlock(void *m) {
+  SharedMutex *s = shared_mutex(m);
+  if (!s) return d2a_errno(pthread_mutex_unlock(host_mutex(m)));
+  atomic_store_explicit(&s->held, 0, memory_order_release);
+#if __has_include(<os/os_sync_wait_on_address.h>)
+  if (__builtin_available(macOS 14.4, *))
+    os_sync_wake_by_address_any(&s->held, sizeof s->held, OS_SYNC_WAKE_BY_ADDRESS_SHARED);
+#endif
+  return 0;
+}
 
 typedef struct { _Atomic(void *) host; _Atomic int clock; } CondShell;
 static inline CondShell *cond_shell(void *c) { return (CondShell *)shell_of(c); }
@@ -685,13 +749,14 @@ static int s_cond_destroy(void *c) {
 }
 static int s_cond_signal(void *c) { return pthread_cond_signal(host_cond(c)); }
 static int s_cond_broadcast(void *c) { return pthread_cond_broadcast(host_cond(c)); }
-static int s_cond_wait(void *c, void *m) { return d2a_errno(pthread_cond_wait(host_cond(c), host_mutex(m))); }
+static int s_cond_wait(void *c, void *m) { return shared_mutex(m) ? d2a_errno(ENOTSUP) : d2a_errno(pthread_cond_wait(host_cond(c), host_mutex(m))); }
 static int s_clock_gettime(int id, struct timespec *t);
 // A deadline on Android's clock [clk] (0 realtime, 1 monotonic). Apple's pthread_cond_timedwait takes realtime
 // deadlines only: a monotonic one (seconds since boot) read as realtime is long past, so every wait returned at
 // once and callers that wait in a loop spun a core each (WebRTC's threads: two cores for as long as an app ran).
 // So a monotonic deadline becomes a relative wait, measured from the same clock clock_gettime gives the app.
 static int cond_wait_until(void *c, void *m, int clk, const struct timespec *t) {
+  if (shared_mutex(m)) return d2a_errno(ENOTSUP);
   if (clk == 0) return d2a_errno(pthread_cond_timedwait(host_cond(c), host_mutex(m), t));
   struct timespec now, rel;
   s_clock_gettime(clk, &now);
@@ -1121,15 +1186,81 @@ static void to_astat(const struct stat *s, AStat *a) {
   a->st_ctim = s->st_ctimespec;
 }
 
+// Only map read-only Android resources. Dart checks the certificate directory before opening hashed roots.
+const char *android_resource_path(const char *path, char *out, size_t capacity) {
+  if (!path || (strncmp(path, "/system/", 8) && strncmp(path, "/apex/", 6))) return path;
+  const char *dir = getenv("ANDROID_ROOT");
+  if (!dir || !flutter_software_enabled()) return path;
+  const char *roots[] = {"/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"};
+  for (size_t i = 0; i < 2; i++) {
+    size_t len = strlen(roots[i]);
+    if (strncmp(path, roots[i], len)) continue;
+    const char *suffix = path + len;
+    if (*suffix && (*suffix != '/' || suffix[1] == '.' || strchr(suffix + 1, '/'))) return path;
+    int n = snprintf(out, capacity, "%s/cacerts%s", dir, suffix);
+    return n > 0 && (size_t)n < capacity ? out : path;
+  }
+  const char *file;
+  if (!strcmp(path, "/system/etc/fonts.xml")) file = "fonts.xml";
+  else if (!strncmp(path, "/system/fonts/", 14)) file = path + 14;
+  else return path;
+  if (!*file || *file == '.' || strchr(file, '/')) return path;
+  int n = snprintf(out, capacity, "%s/fonts/%s", dir, file);
+  return n > 0 && (size_t)n < capacity ? out : path;
+}
+
 static int s_stat(const char *p, AStat *a) {
+  char font[PATH_MAX];
+  p = android_resource_path(p, font, sizeof font);
   struct stat s;
   int r = stat(p, &s);
   if (!r) to_astat(&s, a);
   return r;
 }
+// Dart resolves Platform.resolvedExecutable with lstat64 followed by readlink.
+// The Android executable is a device path, never the host JVM's path.
+static const char app_process[] = "/system/bin/app_process64";
+static int self_exe(const char *p) {
+  return p && !strcmp(p, "/proc/self/exe") && flutter_software_enabled();
+}
+static ssize_t s_readlink(const char *p, char *buf, size_t size) {
+  if (!self_exe(p)) return readlink(p, buf, size);
+  if (!size || !buf) {
+    bionic_set_errno(!size ? EINVAL : EFAULT);
+    return -1;
+  }
+  size_t n = size < sizeof app_process - 1 ? size : sizeof app_process - 1;
+  memcpy(buf, app_process, n);
+  return n;
+}
+// Realm reserves space before extending its database. Darwin allocates past physical
+// EOF and leaves the logical file size alone. POSIX returns an error number directly.
+static int s_posix_fallocate(int fd, off_t offset, off_t length) {
+  if (offset < 0 || length <= 0) return d2a_errno(EINVAL);
+  if (offset > INT64_MAX - length) return d2a_errno(EFBIG);
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) return d2a_errno(errno);
+  if ((flags & O_ACCMODE) == O_RDONLY) return d2a_errno(EBADF);
+  struct stat st;
+  if (fstat(fd, &st)) return d2a_errno(errno);
+  if (!S_ISREG(st.st_mode)) return d2a_errno(S_ISFIFO(st.st_mode) ? ESPIPE : ENODEV);
+  off_t end = offset + length;
+  off_t reserved = st.st_blocks * 512;
+  if (end > reserved) {
+    fstore_t store = {.fst_flags = F_ALLOCATEALL, .fst_posmode = F_PEOFPOSMODE, .fst_length = end - reserved};
+    if (fcntl(fd, F_PREALLOCATE, &store) == -1) return d2a_errno(errno);
+  }
+  if (end > st.st_size && ftruncate(fd, end)) return d2a_errno(errno);
+  return 0;
+}
 static int s_lstat(const char *p, AStat *a) {
+  if (self_exe(p)) {
+    *a = (AStat){.st_mode = S_IFLNK | 0777, .st_nlink = 1, .st_size = sizeof app_process - 1};
+    return 0;
+  }
   struct stat s;
-  int r = lstat(p, &s);
+  char resource[PATH_MAX];
+  int r = lstat(android_resource_path(p, resource, sizeof resource), &s);
   if (!r) to_astat(&s, a);
   return r;
 }
@@ -1141,8 +1272,10 @@ static int s_fstat(int fd, AStat *a) {
 }
 static int s_fstatat(int d, const char *p, AStat *a, int flags) {
   struct stat s;
+  if ((flags & 0x100) && self_exe(p)) return s_lstat(p, a);
   if (d == -100) d = AT_FDCWD;
-  int r = fstatat(d, p, &s, flags & 0x100 ? AT_SYMLINK_NOFOLLOW : 0);
+  char resource[PATH_MAX];
+  int r = fstatat(d, android_resource_path(p, resource, sizeof resource), &s, flags & 0x100 ? AT_SYMLINK_NOFOLLOW : 0);
   if (!r) to_astat(&s, a);
   return r;
 }
@@ -1185,6 +1318,8 @@ static int open_auxv(void) {
 }
 static int s_openat(int d, const char *p, int flags, int mode) {
   if (p && p[0] == '/' && p[1] == 'p' && !strcmp(p, "/proc/self/auxv") && !(flags & 3)) return open_auxv();
+  char font[PATH_MAX];
+  if (!(map_open_flags(flags) & (O_ACCMODE | O_CREAT | O_TRUNC))) p = android_resource_path(p, font, sizeof font);
   return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode);
 }
 static int s_open(const char *p, int flags, int mode) { return s_openat(-100, p, flags, mode); }
@@ -1404,18 +1539,27 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   return -1;
 }
 static int s_prctl(int o, long a, long b, long c, long d) { return o == 15 ? 0 : (errno = EINVAL, -1); }
-static int s_system_property_get(const char *n, char *v) {
-  if (v) v[0] = 0;
-  return 0;
+// Dart reads this for Platform.operatingSystemVersion. Match AdbShell.getprop.
+static const char display_key[] = "ro.build.display.id";
+static const char display_id[] = "apksim";
+static const void *s_system_property_find(const char *n) {
+  return n && !strcmp(n, display_key) && flutter_software_enabled() ? display_key : NULL;
 }
-// No property has a value (__system_property_get above answers ""), so none is found, as on Linux's shim. The
-// readers take the NULL a caller should not pass them.
-static const void *s_system_property_find(const char *n) { return NULL; }
-static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, uint32_t), void *cookie) {}
 static int s_system_property_read(const void *pi, char *name, char *value) {
+  if (pi == display_key) {
+    if (name) memcpy(name, display_key, sizeof display_key);
+    if (value) memcpy(value, display_id, sizeof display_id);
+    return sizeof display_id - 1;
+  }
   if (name) name[0] = 0;
   if (value) value[0] = 0;
   return 0;
+}
+static int s_system_property_get(const char *n, char *v) {
+  return s_system_property_read(s_system_property_find(n), NULL, v);
+}
+static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, uint32_t), void *cookie) {
+  if (pi == display_key && cb) cb(cookie, display_key, display_id, 1);
 }
 static int s_api_level(void) { return 37; }
 static void s_stack_chk_fail(void) {
@@ -1671,7 +1815,7 @@ static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c
 }
 static ssize_t s_readlink_chk(const char *p, char *b, size_t n, size_t c) {
   if (n > c) fortify_fatal("readlink", n, c);
-  return readlink(p, b, n);
+  return s_readlink(p, b, n);
 }
 static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
@@ -1809,6 +1953,7 @@ static const Entry table[] = {
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find),
     E("__system_property_read_callback", s_system_property_read_callback), E("__system_property_read", s_system_property_read),
     E("pthread_mutexattr_init", s_mutexattr_init), E("pthread_mutexattr_destroy", s_mutexattr_destroy),
+    E("pthread_mutexattr_setpshared", s_mutexattr_setpshared), E("pthread_mutexattr_getpshared", s_mutexattr_getpshared),
     E("pthread_mutexattr_settype", s_mutexattr_settype), E("pthread_mutexattr_gettype", s_mutexattr_gettype),
     E("pthread_mutexattr_setprotocol", s_mutexattr_setprotocol), E("pthread_mutexattr_getprotocol", s_mutexattr_getprotocol),
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
@@ -1842,6 +1987,7 @@ static const Entry table[] = {
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
+    E("posix_fallocate", s_posix_fallocate), E("posix_fallocate64", s_posix_fallocate),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush),
@@ -1854,7 +2000,7 @@ static const Entry table[] = {
     E("newlocale", s_newlocale), E("setlocale", s_setlocale),
     E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
-    E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
+    E("__pwrite_chk", s_pwrite_chk), E("readlink", s_readlink), E("__readlink_chk", s_readlink_chk),
     E("__gnu_strerror_r", s_gnu_strerror_r), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
@@ -1880,6 +2026,8 @@ void *bionic_lookup(const char *name) {
   if (libc) return libc;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
+  void *window = window_lookup(name);
+  if (window) return window;
   void *assets = assets_lookup(name);
   if (assets) return assets;
   void *looper = alooper_lookup(name);

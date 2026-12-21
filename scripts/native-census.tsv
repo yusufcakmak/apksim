@@ -250,16 +250,16 @@ ANativeActivity_hideSoftInput	android	missing	missing
 ANativeActivity_setWindowFlags	android	missing	missing
 ANativeActivity_setWindowFormat	android	missing	missing
 ANativeActivity_showSoftInput	android	missing	missing
-ANativeWindow_acquire	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_fromSurface	android	host-differs	missing	mac: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_getFormat	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_getHeight	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_getWidth	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_lock	android,nativewindow	missing	missing
-ANativeWindow_release	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
+ANativeWindow_acquire	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_fromSurface	android	shim	missing	mac: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_getFormat	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_getHeight	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_getWidth	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_lock	android,nativewindow	shim	missing		mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_release	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
 ANativeWindow_setBuffersGeometry	android,nativewindow	missing	missing
 ANativeWindow_toSurface	android	missing	missing
-ANativeWindow_unlockAndPost	android,nativewindow	missing	missing
+ANativeWindow_unlockAndPost	android,nativewindow	shim	missing		mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
 AObbInfo_delete	android	missing	missing
 AObbInfo_getFlags	android	missing	missing
 AObbInfo_getPackageName	android	missing	missing
@@ -2298,8 +2298,8 @@ poll	c	shim	host-same	arm64: int (pollfd*, unsigned int, int) against int (pollf
 popen	c	shim	host-same
 posix_fadvise	c	shim	host-same
 posix_fadvise64	c	shim	host-same
-posix_fallocate	c	missing	host-same
-posix_fallocate64	c	missing	host-same
+posix_fallocate	c	shim	host-same
+posix_fallocate64	c	shim	host-same
 posix_madvise	c	host-same	host-same
 posix_memalign	c	host-same	host-same
 posix_openpt	c	host-differs	host-same	mac: O_APPEND 1024/8, O_ASYNC 8192/64, O_CLOEXEC 524288/16777216, O_CREAT 64/512 and 9 more	Mac: O_* are other numbers
@@ -2417,11 +2417,11 @@ pthread_mutex_trylock	c	shim	shim
 pthread_mutex_unlock	c	shim	shim/host-same
 pthread_mutexattr_destroy	c	shim	host-same	arm64: int (long*) against int (pthread_mutexattr_t*) noexcept; x86_64: int (long*) against int (pthread_mutexattr_t*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_mutexattr_getprotocol	c	shim	host-same	arm64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept; x86_64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
-pthread_mutexattr_getpshared	c	host-differs	host-same	mac: int (long const*, int*) against int (_opaque_pthread_mutexattr_t const*, int*), PTHREAD_PROCESS_PRIVATE 0/2; arm64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept; x86_64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept	Mac: the attribute is 8 bytes there; macOS's is larger, checks a mark of its own, and has other PTHREAD_PROCESS_* numbers; Linux: glibc's attribute is no larger than bionic's, and only glibc's functions read it
+pthread_mutexattr_getpshared	c	shim	host-same	mac: int (long const*, int*) against int (_opaque_pthread_mutexattr_t const*, int*), PTHREAD_PROCESS_PRIVATE 0/2; arm64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept; x86_64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept	Mac: normal process-shared mutex uses an inline atomic word; Linux: glibc owns the attribute
 pthread_mutexattr_gettype	c	shim	host-same	arm64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept; x86_64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_mutexattr_init	c	shim	host-same	arm64: int (long*) against int (pthread_mutexattr_t*) noexcept; x86_64: int (long*) against int (pthread_mutexattr_t*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_mutexattr_setprotocol	c	shim	host-same	arm64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept; x86_64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
-pthread_mutexattr_setpshared	c	host-differs	host-same	mac: int (long*, int) against int (_opaque_pthread_mutexattr_t*, int), PTHREAD_PROCESS_PRIVATE 0/2; arm64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept; x86_64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept	Mac: the attribute is 8 bytes there; macOS's is larger, checks a mark of its own, and has other PTHREAD_PROCESS_* numbers; Linux: glibc's attribute is no larger than bionic's, and only glibc's functions read it
+pthread_mutexattr_setpshared	c	shim	host-same	mac: int (long*, int) against int (_opaque_pthread_mutexattr_t*, int), PTHREAD_PROCESS_PRIVATE 0/2; arm64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept; x86_64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept	Mac: normal process-shared mutex uses an inline atomic word; Linux: glibc owns the attribute
 pthread_mutexattr_settype	c	shim	host-same	arm64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept; x86_64: int (long*, int) against int (pthread_mutexattr_t*, int) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_once	c	shim	host-same
 pthread_rwlock_clockrdlock	c	missing	host-same
@@ -2487,7 +2487,7 @@ readdir	c	shim	host-same
 readdir64	c	missing	host-same
 readdir64_r	c	missing	host-same
 readdir_r	c	host-differs	host-same	mac: dirent is 280 bytes against 1048	Mac: dirent is another struct (readdir is a shim)
-readlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+readlink	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: Flutter reads the simulated /proc/self/exe
 readlinkat	c	shim	host-same
 readv	c	host-same	host-same
 realloc	c	host-same	host-same

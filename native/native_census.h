@@ -158,7 +158,7 @@ static const char census_names[] =
     "\7putchar_unlocked\0" "\7putenv\0" "\7puts\0" "\2pututline\0" "\7putwchar\0" "\7pwrite\0" "\6pwrite64\0"
     "\7pwritev\0" "\6pwritev2\0" "\6pwritev64\0" "\6pwritev64v2\0" "\7qsort\0" "\7quick_exit\0" "\6quotactl\0"
     "\7rand\0" "\7rand_r\0" "\7random\0" "\6read\0" "\6readahead\0" "\6readdir\0" "\6readdir64\0" "\6readdir64_r\0"
-    "\6readdir_r\0" "\7readlink\0" "\6readlinkat\0" "\7readv\0" "\7realloc\0" "\6reallocarray\0" "\7realpath\0"
+    "\6readdir_r\0" "\6readlink\0" "\6readlinkat\0" "\7readv\0" "\7realloc\0" "\6reallocarray\0" "\7realpath\0"
     "\6reboot\0" "\6recv\0" "\6recvfrom\0" "\6recvmmsg\0" "\6recvmsg\0" "\1regcomp\0" "\1regerror\0" "\1regexec\0"
     "\1regfree\0" "\7remainder\0" "\7remainderf\0" "\2remainderl\0" "\7remove\0" "\6removexattr\0" "\7remque\0"
     "\7remquo\0" "\7remquof\0" "\2remquol\0" "\7rename\0" "\6renameat\0" "\6renameat2\0" "\1res_init\0"

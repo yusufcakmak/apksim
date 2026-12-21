@@ -75,6 +75,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`).
+- `CalendarProvider` serves `com.android.calendar` with separate READ_CALENDAR and WRITE_CALENDAR checks.
+  Each slot has its own lazy `calendar.db` with one initial local calendar (in memory for instrumentation).
+  Calendars and single events support inserts, queries, updates and deletes. Instances use the requested time
+  range and calendar filter. Deleting a calendar removes its events and their attendees and reminders.
+  No host calendars, account sync, recurrence expansion or reminder delivery. See `CalendarProviderTest`.
+- `InstallState` registers the browser's HTTP and HTTPS intent filter at low priority so arbitrary URLs
+  resolve while more specific app handlers take precedence. See `BrowserDiscoveryTest`.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,
   Robolectric's temp folder for it). Robolectric puts its `FakeMediaProvider` there (`robolectric.installFakeMediaProvider`,
   which `SimRunner` now turns off): random file names, a video refused in Downloads, no IS_PENDING, sizes or owners, so
@@ -172,3 +179,10 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   TranslationManager, whose every request is refused at once as on a device without a translation service: `getOnDeviceTranslationSettingsActivityIntent` held
   its caller for the framework's 60 s, and a translator's callback never came.
 - `ViewConfiguration.hasPermanentMenuKey()` is false (`ShadowSimViewConfiguration`), as on every device with a navigation bar.
+
+### Profiling service
+
+There is no profiling daemon. EmptyServices.ShadowSimProfilingManager accepts trigger changes and
+listener registration or removal without generating profiles. This lets SDKs such as Crashlytics
+register during FirebaseInitProvider startup without dereferencing the absent service manager.
+Local initialization does not establish that any reports reached a server.

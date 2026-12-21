@@ -1410,7 +1410,10 @@ public class CppAssetManager2 {
     final Ref<String> package_name = new Ref<>(null),
         type = new Ref<>(null),
         entry = new Ref<>(null);
-    if (!ExtractResourceName(resource_name, package_name, type, entry)) {
+    // ResourceUtils treats the XML reference marker as part of the package/type.
+    // Notification plugins pass e.g. "@mipmap/ic_launcher" with "drawable" as the fallback.
+    String lookup = resource_name.startsWith("@") ? resource_name.substring(1) : resource_name;
+    if (!ExtractResourceName(lookup, package_name, type, entry)) {
       return 0;
     }
 

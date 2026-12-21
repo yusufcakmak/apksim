@@ -40,6 +40,19 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 final class EmptyServices {
   private EmptyServices() {}
 
+  /** There is no system profiling daemon. Accept trigger changes without delivering any traces. */
+  @Implements(android.os.ProfilingManager.class)
+  public static class ShadowSimProfilingManager {
+    @Implementation protected void registerForAllProfilingResults(
+        Executor executor, java.util.function.Consumer<android.os.ProfilingResult> listener) {}
+    @Implementation protected void unregisterForAllProfilingResults(
+        java.util.function.Consumer<android.os.ProfilingResult> listener) {}
+    @Implementation protected void addProfilingTriggers(List<android.os.ProfilingTrigger> triggers) {}
+    @Implementation protected void addAllProfilingTriggers() {}
+    @Implementation protected void removeProfilingTriggersByType(int[] types) {}
+    @Implementation protected void clearProfilingTriggers() {}
+  }
+
   /** No device policy: an unmanaged device's app restrictions are an empty Bundle, and no admin set any. */
   @Implements(RestrictionsManager.class)
   public static class ShadowSimRestrictionsManager extends ShadowRestrictionsManager {

@@ -34,6 +34,8 @@ final class InstallState {
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
     standInWebView(app);  // and for the WebView's version (crash reporters, device info)
     MediaStoreProvider.install(app);  // a system provider: there before the app's own start
+    CalendarProvider.install(app);
+    LocalBilling.install(app);
     installProviders(app);
   }
 
@@ -132,7 +134,6 @@ final class InstallState {
       ai.exported = true;
       ai.enabled = true;
       ai.applicationInfo = pi.applicationInfo;
-      pi.activities = new android.content.pm.ActivityInfo[] {ai};
       org.robolectric.shadows.ShadowPackageManager spm = org.robolectric.Shadows.shadowOf(pm);
       spm.addPackage(pi);
       android.content.ComponentName cn = new android.content.ComponentName(BROWSER, ai.name);
@@ -141,26 +142,10 @@ final class InstallState {
       f.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
       f.addDataScheme("http");
       f.addDataScheme("https");
-      spm.addActivityIfNotPresent(cn);
-      // Robolectric cannot attach intent filters to an activity added this way, so the probes browser-detecting code
-      // sends are answered by intent: AppAuth's BrowserSelector (VIEW + BROWSABLE on `http:` and example.com), Auth0's
-      // (the same without the category), https for either.
-      android.net.Uri[] urls = {android.net.Uri.parse("http://www.example.com"), android.net.Uri.parse("https://www.example.com"),
-          android.net.Uri.parse("http://example.com"), android.net.Uri.parse("https://example.com"),
-          android.net.Uri.fromParts("http", "", null), android.net.Uri.fromParts("https", "", null)};  // AppAuth's "http:"
-      for (android.net.Uri url : urls) {
-        for (boolean browsable : new boolean[] {false, true}) {
-          android.content.Intent probe = new android.content.Intent(android.content.Intent.ACTION_VIEW, url);
-          if (browsable) probe.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
-          android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
-          ri.activityInfo = ai;
-          ri.priority = 0;
-          ri.isDefault = true;
-          ri.filter = f;  // AppAuth asks for GET_RESOLVED_FILTER and skips a result without one
-          ri.match = 0x108000;
-          spm.addResolveInfoForIntentNoDefaults(probe, ri);
-        }
-      }
+      spm.addOrUpdateActivity(ai);  // addPackage alone does not initialize the filter list.
+      // Register the schemes, not individual probe URLs. Keep app-specific links ahead of the browser.
+      f.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, f);
     } catch (Exception | Error e) {
       System.err.println("[apksim] stand-in browser: " + e);
     }

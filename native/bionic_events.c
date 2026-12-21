@@ -162,9 +162,11 @@ ssize_t events_read(int fd, void *buf, size_t n) {
   if (e) return efd_read(e, buf, n);
   ssize_t r = read(fd, buf, n);
   if (r < 0 && errno == EAGAIN) {
-    if (timerfd_settled(fd)) return read(fd, buf, n);
-    errno = EAGAIN;
+    if (timerfd_settled(fd)) r = read(fd, buf, n);
+    else errno = EAGAIN;
   }
+  // Dart can keep the pointer returned by __errno across a nonblocking read.
+  if (r < 0) bionic_set_errno(errno);
   return r;
 }
 ssize_t events_write(int fd, const void *buf, size_t n) {

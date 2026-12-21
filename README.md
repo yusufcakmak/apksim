@@ -2,6 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/aglose/apksim/releases"><img src="https://img.shields.io/github/v/release/aglose/apksim" alt="Latest release"></a>
+  <a href="#flutter-release-apks"><img src="https://img.shields.io/badge/Flutter%20ARM64%20release-partial%20support-d97706?logo=flutter" alt="Partial Flutter support for ARM64 release APKs on Apple Silicon"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 license"></a>
   <a href="https://apksim.dev/latest/"><img src="https://img.shields.io/badge/docs-apksim.dev-6750a4" alt="Documentation"></a>
 </p>
@@ -152,7 +153,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter apps are currently unsupported.
+- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter is experimental on Apple Silicon in this fork. See [Flutter release APKs](#flutter-release-apks).
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
@@ -176,3 +177,50 @@ See [building and contributing](https://apksim.dev/latest/building-and-contribut
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Provided as is, with no warranty. Not affiliated with Google or Apple.
+
+### Flutter release APKs
+
+On Apple Silicon, build this checkout with `scripts/setup.sh --no-train`. For a trusted ARM64 Flutter release APK run
+
+```bash
+scripts/flutter-run.sh /path/to/app-release.apk --window front
+```
+
+The helper stages a temporary copy of the runtime and APK so a checkout under Desktop or Documents can keep the
+macOS sandbox. App data is temporary by default. Outside those folders you can also run
+`APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk` to use the checkout's normal state directory.
+
+**Partial support on Apple Silicon.** The Flutter 3.50.2 counter passed local checks for text input,
+list scrolling and rotation. Two additional release APKs reached interactive screens, including a phone
+number form. The form enabled Continue after two digits. No number was submitted.
+
+The [test keystore](docs/internals/control-commands.md) supports RSA key wrapping for Flutter Secure Storage.
+Use test data only. Keys are stored in plaintext. Device registration timed out in one app on apksim.
+Use a Google Play emulator to check service-dependent flows.
+
+This mode uses Flutter's
+deprecated Impeller opt-out. It requires an engine with the software backend and the supported FlutterJNI
+signature. Native EGL, Vulkan, debug/JIT, external textures and plugins requiring Android services are outside
+this experiment. The JVM and Dart VM share a process. An intermittent JVM crash occurred during development.
+See the [test procedure](docs/internals/native.md#experimental-flutter-software-rendering).
+
+### Play Billing and Google services
+
+For paywall UI tests, pass a JSON array of Android ProductDetails objects with the IDs and base plans
+your app requests. Keep these test values separate from a production catalog. The app may still access
+its normal backend. Use a fresh data directory to avoid caching test prices in a regular session.
+
+```bash
+APKSIM_HOME="$(mktemp -d)" APKSIM_BILLING_CATALOG="$(cat catalog.json)" \
+  scripts/flutter-run.sh app-release.apk --window front
+```
+
+The catalog is off by default. It reports US billing configuration, returns an empty inventory and
+rejects purchases. It provides no Google account, tokens, receipts or subscription state. See the
+[example and test procedure](docs/internals/control-commands.md#local-billing-catalog).
+
+To exercise real Google services, start an Android Emulator with a Google Play image, sign in to the
+Play Store with a license tester account and select its serial from `adb devices`. Run
+`scripts/play-run.sh emulator-5586 app-release.apk` with your own serial. This installs or updates the
+APK on the selected AVD, preserving its app data. Its accounts and storage are separate from APKSim.
+The helper checks service discovery and launches the app. It does not initiate a purchase.

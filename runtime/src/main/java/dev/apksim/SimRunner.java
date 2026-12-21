@@ -468,6 +468,7 @@ public class SimRunner extends RobolectricTestRunner {
       // Only reset apksim subsystems whose classes were actually loaded (avoids pulling Thermal, Sensors,
       // FoldExtensions, FakeCamera, Health, etc. into a waiting standby during StandbyWarmup teardown).
       if (isLoaded(loader, "dev.apksim.MediaStoreProvider")) MediaStoreProvider.reset();
+      if (isLoaded(loader, "dev.apksim.CalendarProvider")) CalendarProvider.reset();
       if (isLoaded(loader, "dev.apksim.SlotDevice")) SlotDevice.close();
       if (isLoaded(loader, "dev.apksim.RealTimeClock")) RealTimeClock.endTest();
       if (isLoaded(loader, "dev.apksim.Thermal")) Thermal.reset();
@@ -712,6 +713,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.os.StatFs", "dev.apksim.ShadowSimStatFs", "0"},
       {"android.os.BatteryManager", "dev.apksim.ShadowSimBatteryManager", "0"},
       {"android.app.UiModeManager", "dev.apksim.ShadowSimUiModeManager", "0"},
+      {"android.os.ProfilingManager", "dev.apksim.EmptyServices$ShadowSimProfilingManager", "0"},
       {"android.content.RestrictionsManager", "dev.apksim.EmptyServices$ShadowSimRestrictionsManager", "0"},
       {"android.app.SearchManager", "dev.apksim.EmptyServices$ShadowSimSearchManager", "0"},
       {"android.content.pm.LauncherApps", "dev.apksim.EmptyServices$ShadowSimLauncherApps", "0"},

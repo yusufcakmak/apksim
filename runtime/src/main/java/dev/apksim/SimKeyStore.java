@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * The Android Keystore, which Robolectric does not have: a JCA provider named "AndroidKeyStore" with its KeyStore,
- * AES/HMAC KeyGenerators and EC/RSA KeyPairGenerators taking a KeyGenParameterSpec. Keys are ordinary JCE keys, so
+ * AES/HMAC KeyGenerators and EC/RSA/Ed25519 KeyPairGenerators taking a KeyGenParameterSpec. Keys are ordinary JCE keys, so
  * the app's Cipher, Mac and Signature work with them, and they persist in the app's data folder like device keys
  * survive restarts. A test keystore: the keys sit in that file in the clear, and no use restriction (user
  * authentication, purposes) is enforced.
@@ -56,6 +56,11 @@ final class SimKeyStore {
     synchronized (SimKeyStore.class) {
       if (installed) return;
       if (Security.getProvider("AndroidKeyStore") == null) Security.addProvider(new KeyProvider());
+      if (Security.getProvider("AndroidKeyStoreBCWorkaround") == null) {
+        Provider jce = Security.getProvider("SunJCE");
+        Provider.Service rsa = jce == null ? null : jce.getService("Cipher", "RSA");
+        if (rsa != null) Security.addProvider(new WrappingProvider(rsa));
+      }
       installed = true;
     }
   }
@@ -119,6 +124,21 @@ final class SimKeyStore {
 
   // ---------------------------------------------------------------- JCA
 
+  // Flutter secure storage explicitly requests the Android provider when wrapping
+  // a storage key. Keep the requested OAEP parameters and let the JDK implement RSA.
+  private static final class WrappingProvider extends Provider {
+    WrappingProvider(Service rsa) {
+      super("AndroidKeyStoreBCWorkaround", "1.0", "APKSim software test key wrapping");
+      putService(new Service(this, "Cipher", "RSA", rsa.getClassName(), null,
+          Map.of("SupportedModes", "ECB", "SupportedPaddings", "OAEPPADDING")) {
+        @Override
+        public Object newInstance(Object parameter) throws java.security.NoSuchAlgorithmException {
+          return rsa.newInstance(parameter);
+        }
+      });
+    }
+  }
+
   private static final class KeyProvider extends Provider {
     KeyProvider() {
       super("AndroidKeyStore", "1.0", "apksim test keystore");
@@ -126,7 +146,20 @@ final class SimKeyStore {
       for (String a : new String[] {"AES", "HmacSHA1", "HmacSHA256", "HmacSHA384", "HmacSHA512"}) {
         put("KeyGenerator." + a, SecretGenerator.class.getName());
       }
+      put("KeyPairGenerator.Ed25519", PairGenerator.class.getName());
       put("KeyPairGenerator.EC", PairGenerator.class.getName());
+      Provider sunEc = Security.getProvider("SunEC");
+      if (sunEc != null) {
+        for (String name : new String[] {"EC", "Ed25519"}) {
+          Service factory = sunEc.getService("KeyFactory", name);
+          if (factory != null) putService(new Service(this, "KeyFactory", name, factory.getClassName(), null, null) {
+            @Override
+            public Object newInstance(Object parameter) throws java.security.NoSuchAlgorithmException {
+              return factory.newInstance(parameter);
+            }
+          });
+        }
+      }
       put("KeyPairGenerator.RSA", PairGenerator.class.getName());
     }
 
@@ -258,6 +291,15 @@ final class SimKeyStore {
     }
   }
 
+  private static void requireSoftwareSpec(KeyGenParameterSpec spec) throws InvalidAlgorithmParameterException {
+    if (spec.isStrongBoxBacked()) {
+      throw new android.security.keystore.StrongBoxUnavailableException("APKSim has no StrongBox");
+    }
+    if (spec.getAttestationChallenge() != null) {
+      throw new InvalidAlgorithmParameterException("APKSim cannot attest software keys");
+    }
+  }
+
   /** KeyGenerator.getInstance(alg, "AndroidKeyStore").init(KeyGenParameterSpec): a key stored under its alias. */
   public static final class SecretGenerator extends KeyGeneratorSpi {
     private final String algorithm;
@@ -280,6 +322,7 @@ final class SimKeyStore {
     @Override
     protected void engineInit(AlgorithmParameterSpec params, SecureRandom r) throws InvalidAlgorithmParameterException {
       if (!(params instanceof KeyGenParameterSpec s)) throw new InvalidAlgorithmParameterException("need a KeyGenParameterSpec");
+      requireSoftwareSpec(s);
       spec = s;
       if (r != null) random = r;
     }
@@ -300,7 +343,7 @@ final class SimKeyStore {
     }
   }
 
-  /** KeyPairGenerator.getInstance("EC"|"RSA", "AndroidKeyStore"): a pair whose private key is stored. */
+  /** KeyPairGenerator.getInstance("EC"|"RSA"|"Ed25519", "AndroidKeyStore"): a pair whose private key is stored. */
   public static final class PairGenerator extends KeyPairGeneratorSpi {
     private final String algorithm;
     private KeyGenParameterSpec spec;
@@ -321,6 +364,7 @@ final class SimKeyStore {
     @Override
     public void initialize(AlgorithmParameterSpec params, SecureRandom random) throws InvalidAlgorithmParameterException {
       if (!(params instanceof KeyGenParameterSpec s)) throw new InvalidAlgorithmParameterException("need a KeyGenParameterSpec");
+      requireSoftwareSpec(s);
       spec = s;
     }
 
@@ -329,7 +373,9 @@ final class SimKeyStore {
       try {
         java.security.KeyPairGenerator g = java.security.KeyPairGenerator.getInstance(algorithm);
         AlgorithmParameterSpec inner = spec.getAlgorithmParameterSpec();
-        if (inner != null) {
+        if (algorithm.equals("Ed25519") && inner == null) {
+          g.initialize(java.security.spec.NamedParameterSpec.ED25519);
+        } else if (inner != null) {
           g.initialize(inner);
         } else if (algorithm.equals("EC")) {
           g.initialize(new ECGenParameterSpec("secp256r1"));
