@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/aglose/apksim/releases"><img src="https://img.shields.io/github/v/release/aglose/apksim" alt="Latest release"></a>
-  <a href="#flutter-release-apks"><img src="https://img.shields.io/badge/Flutter%20ARM64%20release-partial%20support-d97706?logo=flutter" alt="Partial Flutter support for ARM64 release APKs on Apple Silicon"></a>
+  <a href="#flutter-release-apks"><img src="https://img.shields.io/badge/Flutter%20ARM64%20Release-Supported%20with%20limitations-0288D1?logo=flutter" alt="Flutter ARM64 release APKs on Apple Silicon — Supported with limitations"></a>
   <a href="#google-play-support"><img src="https://img.shields.io/badge/Google%20Play-emulator%20required-2468a2?logo=googleplay" alt="Google Play support requires a Google Play emulator"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 license"></a>
   <a href="https://apksim.dev/latest/"><img src="https://img.shields.io/badge/docs-apksim.dev-6750a4" alt="Documentation"></a>
@@ -154,7 +154,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 17. The local runtime has no Google Play services ([emulator support](#google-play-support)), and apksim simulates the camera and sensors. Flutter is experimental on Apple Silicon in this fork. See [Flutter release APKs](#flutter-release-apks).
+- All apps run on Android 17. The local runtime has no Google Play services ([emulator support](#google-play-support)), and apksim simulates the camera and sensors. This fork supports Flutter ARM64 release APKs on Apple Silicon with limitations. See [Flutter release APKs](#flutter-release-apks).
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
@@ -191,7 +191,7 @@ The helper stages a temporary copy of the runtime and APK so a checkout under De
 macOS sandbox. App data is temporary by default. Outside those folders you can also run
 `APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk` to use the checkout's normal state directory.
 
-**Partial support on Apple Silicon.** The Flutter 3.50.2 counter passed local checks for text input,
+**Supported with limitations.** This mode runs ARM64 release APKs on Apple Silicon using software rendering. The Flutter 3.50.2 counter passed local checks for text input,
 list scrolling and rotation. For plugins that depend on Google Play, see [Google Play support](#google-play-support).
 
 The [test keystore](docs/internals/control-commands.md) supports RSA key wrapping for Flutter Secure Storage.
@@ -200,7 +200,7 @@ Use test data only. Keys are stored in plaintext.
 This mode uses Flutter's
 deprecated Impeller opt-out. It requires an engine with the software backend and the supported FlutterJNI
 signature. Native EGL, Vulkan, debug/JIT, external textures and plugins requiring Android services are outside
-this experiment. The JVM and Dart VM share a process. An intermittent JVM crash occurred during development.
+this mode. The JVM and Dart VM share a process. An intermittent JVM crash occurred during development.
 See the [test procedure](docs/internals/native.md#experimental-flutter-software-rendering).
 
 ### Device Compatibility Report
