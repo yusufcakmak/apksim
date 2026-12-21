@@ -91,6 +91,16 @@ if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
 fi
 # A local APK scan uses the selected release's tables. No JVM, startup cache or standby.
 if [[ "${1:-}" == compat ]]; then shift; exec python3 -I "$ROOT/scripts/compat.py" "$@"; fi
+if [[ "${1:-}" == play-integrity ]]; then
+  shift
+  exec "$ROOT/scripts/play-run.sh" --integrity "$@"
+fi
+if [[ "${1:-}" == device-report ]]; then
+  shift
+  [[ $# -gt 0 ]] || { echo "usage: apksim device-report [options] APP.apk" >&2; exit 2; }
+  export APKSIM_STANDBY=0
+  exec python3 -I "$ROOT/scripts/device-report.py" --launch "$ROOT/apksim" "$@"
+fi
 # Standbys are per install and state folder.
 KEY="$ROOT"; [[ "$STATE" != "$ROOT/work" ]] && KEY="$ROOT:$STATE"
 CLIENT="$ROOT/work/runtime/apksim-client"
@@ -219,6 +229,8 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
                                            an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
+       apksim play-integrity emulator-PORT APP.apk    test on a Google Play AVD and print JSON
+       apksim device-report [options] APP.apk    launch with a live JSON compatibility report
        apksim compat [--json] APP.apk    check compatibility without launching the app
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 

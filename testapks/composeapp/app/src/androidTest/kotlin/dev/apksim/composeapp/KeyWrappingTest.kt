@@ -56,9 +56,12 @@ class KeyWrappingTest {
         assertArrayEquals(pair.public.encoded, factory.generatePublic(publicSpec).encoded)
         store.deleteEntry(alias)
         val attested = builder().setAttestationChallenge(byteArrayOf(1)).build()
-        assertTrue(runCatching { generator.initialize(attested) }.exceptionOrNull() is java.security.InvalidAlgorithmParameterException)
+        generator.initialize(attested)
+        assertTrue(runCatching { generator.generateKeyPair() }.exceptionOrNull() is java.security.ProviderException)
+        assertTrue(!store.containsAlias(alias))
         val strongBox = builder().setIsStrongBoxBacked(true).build()
-        assertTrue(runCatching { generator.initialize(strongBox) }.exceptionOrNull() is android.security.keystore.StrongBoxUnavailableException)
+        generator.initialize(strongBox)
+        assertTrue(runCatching { generator.generateKeyPair() }.exceptionOrNull() is android.security.keystore.StrongBoxUnavailableException)
         assertTrue(!store.containsAlias(alias))
       }
     } finally {

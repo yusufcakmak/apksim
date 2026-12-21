@@ -1766,6 +1766,156 @@ static int s_timerfd_settime(int fd, int flags, const struct timespec *nv, struc
   return 0;
 }
 
+// Android LP64 sigevent prefix. Signal delivery would target the host JVM, so only support
+// SIGEV_NONE and SIGEV_THREAD. Like bionic, serialize a timer's callbacks on one detached thread.
+typedef struct {
+  uintptr_t value;
+  int signo, notify;
+  void (*callback)(uintptr_t);
+  AAttr *attr;
+} ATimerEvent;
+
+typedef __int128 TimerNs;
+typedef struct {
+  uintptr_t id, value;
+  void (*callback)(uintptr_t);
+  int clock, dead;
+  TimerNs deadline, interval;
+  pthread_cond_t changed;
+} AppTimer;
+
+static pthread_mutex_t timers_mu = PTHREAD_MUTEX_INITIALIZER;
+static AppTimer *timers[64];
+static uintptr_t timer_serial;
+static TimerNs timer_ns(struct timespec t) { return (TimerNs)t.tv_sec * 1000000000 + t.tv_nsec; }
+static struct timespec timer_ts(TimerNs n) {
+  return (struct timespec){(time_t)(n / 1000000000), (long)(n % 1000000000)};
+}
+
+static TimerNs timer_left(AppTimer *t) {
+  if (!t->deadline) return 0;
+  struct timespec now;
+  s_clock_gettime(t->clock, &now);
+  TimerNs left = t->deadline - timer_ns(now);
+  if (left > 0) return left;
+  // SIGEV_NONE has no waiting thread. Compute its next expiry lazily.
+  if (!t->callback && t->interval) return t->interval + left % t->interval;
+  return 0;
+}
+
+static void *timer_worker(void *arg) {
+  AppTimer *t = arg;
+  pthread_mutex_lock(&timers_mu);
+  while (!t->dead) {
+    if (!t->deadline) {
+      pthread_cond_wait(&t->changed, &timers_mu);
+      continue;
+    }
+    TimerNs left = timer_left(t);
+    if (left > 0) {
+      struct timespec wait = timer_ts(left > 60000000000LL ? 60000000000LL : left);
+      pthread_cond_timedwait_relative_np(&t->changed, &timers_mu, &wait);
+      continue;
+    }
+    if (t->interval) {
+      struct timespec now;
+      s_clock_gettime(t->clock, &now);
+      TimerNs late = timer_ns(now) - t->deadline;
+      if (late < 0) continue;
+      t->deadline += (1 + late / t->interval) * t->interval;
+    } else t->deadline = 0;
+    pthread_mutex_unlock(&timers_mu);
+    t->callback(t->value);
+    pthread_mutex_lock(&timers_mu);
+  }
+  pthread_mutex_unlock(&timers_mu);
+  pthread_cond_destroy(&t->changed);
+  free(t);
+  return NULL;
+}
+
+static int timer_error(int error) { set_errno(error); return -1; }
+static int s_timer_create(int clock, const ATimerEvent *event, uintptr_t *out) {
+  if (!out || (clock != 0 && clock != 1 && clock != 7)) return timer_error(EINVAL);
+  if (!event || (event->notify != 1 && event->notify != 2)) {
+    static int warned;
+    if (!__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED))
+      fprintf(stderr, "[apksim] timer_create: signal delivery unsupported\n");
+    return timer_error(ENOTSUP);
+  }
+  if (event->notify == 2 && !event->callback) return timer_error(EINVAL);
+  pthread_mutex_lock(&timers_mu);
+  for (size_t i = 0; i < sizeof timers / sizeof timers[0]; i++) {
+    if (timers[i]) continue;
+    AppTimer *t = calloc(1, sizeof *t);
+    if (!t) break;
+    t->clock = clock;
+    if (event->notify == 2) {
+      t->callback = event->callback;
+      t->value = event->value;
+      AAttr a;
+      if (event->attr) a = *event->attr;
+      else s_attr_init(&a);
+      a.detach = 1;
+      pthread_t thread;
+      if (pthread_cond_init(&t->changed, NULL)) { free(t); break; }
+      if (s_pthread_create(&thread, &a, timer_worker, t)) {
+        pthread_cond_destroy(&t->changed);
+        free(t);
+        break;
+      }
+    }
+    timers[i] = t;
+    *out = t->id = ++timer_serial;
+    pthread_mutex_unlock(&timers_mu);
+    return 0;
+  }
+  pthread_mutex_unlock(&timers_mu);
+  return timer_error(EAGAIN);
+}
+
+static int timer_update(uintptr_t id, int flags, const struct timespec *nv, struct timespec *old) {
+  if (flags & ~1) return timer_error(EINVAL);
+  if (nv) for (int i = 0; i < 2; i++)
+    if (nv[i].tv_sec < 0 || nv[i].tv_nsec < 0 || nv[i].tv_nsec >= 1000000000L) return timer_error(EINVAL);
+  pthread_mutex_lock(&timers_mu);
+  for (size_t i = 0; i < sizeof timers / sizeof timers[0]; i++) {
+    AppTimer *t = timers[i];
+    if (!t || t->id != id) continue;
+    TimerNs interval = nv ? timer_ns(nv[0]) : 0, deadline = nv ? timer_ns(nv[1]) : 0;
+    if (old) {
+      old[0] = timer_ts(t->interval);
+      old[1] = timer_ts(timer_left(t));
+    }
+    if (nv) {
+      if (deadline && !flags) {
+        struct timespec now;
+        s_clock_gettime(t->clock, &now);
+        deadline += timer_ns(now);
+      }
+      t->interval = interval;
+      t->deadline = deadline;
+      if (t->callback) pthread_cond_signal(&t->changed);
+    } else if (!old) {
+      timers[i] = NULL;
+      t->dead = 1;
+      if (t->callback) pthread_cond_signal(&t->changed);
+      else free(t);
+    }
+    pthread_mutex_unlock(&timers_mu);
+    return 0;
+  }
+  pthread_mutex_unlock(&timers_mu);
+  return timer_error(EINVAL);
+}
+static int s_timer_settime(uintptr_t id, int flags, const struct timespec *nv, struct timespec *old) {
+  return nv ? timer_update(id, flags, nv, old) : timer_error(EINVAL);
+}
+static int s_timer_gettime(uintptr_t id, struct timespec *out) {
+  return out ? timer_update(id, 0, NULL, out) : timer_error(EINVAL);
+}
+static int s_timer_delete(uintptr_t id) { return timer_update(id, 0, NULL, NULL); }
+
 // fortify variants
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
 static void *s_memmove_chk(void *d, const void *s, size_t n, size_t c) { return memmove(d, s, n); }
@@ -1929,6 +2079,8 @@ typedef struct { const char *name; void *fn; } Entry;
 static const Entry table[] = {
     E("sincos", s_sincos), E("sincosf", s_sincosf), E("eglGetCurrentContext", s_egl_current), E("_ctype_", a_ctype),
     E("__cmsg_nxthdr", s_cmsg_nxthdr), 
+    E("timer_create", s_timer_create), E("timer_settime", s_timer_settime),
+    E("timer_gettime", s_timer_gettime), E("timer_delete", s_timer_delete),
     E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
     E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail),
     E("stdin", &a_stdin), E("stdout", &a_stdout), E("stderr", &a_stderr),

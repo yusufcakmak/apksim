@@ -619,3 +619,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   cache, `throughput.py` in one container beside `instrument.py`) and `mac` (`macos-15`, built and cached as `mac-native`,
   then trained) measure the test app's suite. The table is each job's summary, the JSON, logs and JUnit XML its artifact.
   Not run yet: GitHub starts a dispatched workflow only once the file is on `main` (checked with actionlint).
+
+## Device Compatibility Report
+
+`scripts/device-report.py` observes launcher stderr outside the app sandbox. See the [usage notes](../../README.md#device-compatibility-report). Run `python3 scripts/device-report-check.py` for the offline checks.
+
+`apksim play-integrity` uses `scripts/play-run.sh --integrity` and filters the selected AVD's
+logcat by launch time and PID. `device-report.py --play-log` formats that stream as JSON.
+The SDK service check runs independently of the billing check. See the
+[AVD procedure](../../README.md#play-integrity-on-an-android-emulator).

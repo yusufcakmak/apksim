@@ -6,6 +6,11 @@ if [[ "$(uname -sm)" != "Darwin arm64" || $# -lt 1 || ! -f "$1" ]]; then
   echo "Usage on Apple Silicon: scripts/flutter-run.sh app-release.apk [apksim options]" >&2
   exit 2
 fi
+# Start the observer outside the sandbox. Keep raw app logging opt-in.
+if [[ "${APKSIM_DEVICE_REPORT:-}" != 0 && -z "${APKSIM_REPORT_ACTIVE:-}" ]]; then
+  export APKSIM_REPORT_ACTIVE=1
+  exec python3 -I "$ROOT/scripts/device-report.py" --launch "$ROOT/scripts/flutter-run.sh" "$@"
+fi
 APK="$1"
 shift
 export APKSIM_FLUTTER_SOFTWARE=1
