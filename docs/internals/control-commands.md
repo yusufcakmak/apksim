@@ -279,9 +279,12 @@ and the deprecated show-by-touch behaviour (legacy flags without IMMERSIVE) show
 Robolectric's no bars unless `--status-bar`/`--nav-bar` ask for them, reset at each test's setup; a test's
 `executeShellCommand("apksim bars ...")` changes them for that test (`SystemBarsTest`). The test app's
 `apksim://systembars` screen shows its insets ("bars: status=48 nav=48") and has buttons that hide the bars each way.
-The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore": KeyStore, AES/HMAC KeyGenerator, EC/RSA
-KeyPairGenerator with KeyGenParameterSpec) is a test keystore: keys persist in the app's data folder in the clear and
-no use restriction is enforced.
+The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore") is for test data only. Keys persist in
+the app's data folder in the clear. It supports AES/HMAC KeyGenerator, RSA/EC/Ed25519 KeyPairGenerator and
+JDK-backed EC/Ed25519 KeyFactory. The "AndroidKeyStoreBCWorkaround" provider delegates RSA/ECB/OAEPPadding
+to SunJCE for Flutter Secure Storage. See `KeyWrappingTest`. StrongBox requests and attestation challenges
+are rejected. Other key use restrictions such as authentication requirements are not enforced.
+Neither successful key use nor app startup demonstrates a Play Integrity verdict.
 `record` without a Mac window (headless, Linux) writes Motion-JPEG `.avi` (`MjpegRecorder`, 30 fps, Android's JPEG
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.
@@ -444,3 +447,26 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
   `:app:assembleMinified`): tree shape, provenance through include and merge, stable ids, `since`, hit test, details,
   the `nodes tree ids` join, names after `recreate`, counts after taps, attributes. `apksim mcp` has an `inspect`
   tool that turns the tree into an outline (`scripts/mcp-check.py`).
+
+### Local billing catalog
+
+`LocalBilling` registers a test service with Robolectric before the app starts, only when
+`APKSIM_BILLING_CATALOG` is set. For a direct launcher run set `APKSIM_STANDBY=0` so an existing JVM
+cannot inherit the wrong catalog. The Flutter helper already uses a fresh JVM. Example catalog:
+
+```json
+[
+  {"productId":"test_plan","type":"subs","name":"Test","title":"Test","description":"Local",
+   "subscriptionOfferDetails":[{"basePlanId":"monthly","offerIdToken":"local-test",
+     "pricingPhases":[{"billingPeriod":"P1M","priceAmountMicros":3000000,"formattedPrice":"$3.00",
+                       "priceCurrencyCode":"USD","recurrenceMode":1,"billingCycleCount":0}]}]},
+  {"productId":"one_time","type":"inapp","name":"Single","title":"Single","description":"Local",
+   "oneTimePurchaseOfferDetails":{"priceAmountMicros":5000000,"formattedPrice":"$5.00","priceCurrencyCode":"USD"}}
+]
+```
+
+Run the Compose fixture's `LocalBillingTest` first without a catalog and then with the example above.
+It checks absence by default, product filtering, empty inventory and refusal of a buy intent.
+Tested through BillingClient 8.3.0 with transactions 1 (version negotiation up to 18), 901 (details),
+4/11 (inventory) and 1301 (US country callback). No purchase history, checkout, consumption, acknowledgement,
+signature generation, server validation or GMS implementation. The Play AVD runner uses Android's own services.

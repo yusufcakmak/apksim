@@ -182,9 +182,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
   `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`.
-- Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`
-  answers "" (no property has a value; Linux's shim did so already), and `__system_property_read_callback`/`_read` take
-  the NULL (before, the stub's -1 came back as a pointer); `sched_setaffinity` succeeds and changes nothing,
+- In Flutter software mode on Mac, the native property calls expose `ro.build.display.id` as `apksim`,
+  matching AdbShell. Dart needs a nonempty value for `Platform.operatingSystemVersion`. For unknown names
+  `__system_property_find` returns NULL and `__system_property_get` returns an empty string.
+  `__system_property_read_callback` and `_read` tolerate NULL. On Mac, `sched_setaffinity` succeeds and changes nothing,
   `sched_getaffinity` gives every CPU, `__sched_cpucount` (CPU_COUNT) counts them, `pthread_getschedparam` gives
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`
   (Mac and Linux, issue 801: translates Android errno with `a2d_errno` on macOS, unlike host `strerror` fallthrough,
@@ -455,3 +456,65 @@ rewriting a particular reference will succeed or whether a missing import will b
   any thread in `vsnprintf` (a JIT compiler thread crashed in `localeconv_l` while a standby booted, under load). The
   launcher sets `LC_NUMERIC=en_US.UTF-8` on macOS, the value libandroid_runtime's `JNI_OnLoad` sets, so its
   `setlocale` changes nothing. Check new native libraries for `setlocale` imports (`nm -u`).
+
+## Experimental Flutter software rendering
+
+On macOS, `APKSIM_FLUTTER_SOFTWARE=1` uses a cold JVM. For FlutterJNI.nativeInit with a trailing
+`long, int`, the JNI bridge passes `--enable-impeller=false` and `--enable-software-rendering` to the engine.
+This avoids the native EGL path without modifying the APK. The normal EGL refusal remains in place otherwise.
+Skia finds the runtime's fonts through ANDROID_ROOT and the read-only fonts.xml mapping. software_window.c
+exposes an RGBA buffer to AndroidSurfaceSoftware. It swaps red and blue in a separate buffer for
+the Mac bitmap backend before VideoSurfaces copies the frame. The focused parent
+of that surface receives printable characters through InputConnection even when R8 has renamed FlutterView.
+Frame copies cost memory and CPU. The implementation does not supply an EGL display or GPU textures.
+
+In software mode, lstat and readlink expose `/proc/self/exe` as a link to `/system/bin/app_process64`
+for Dart's executable name lookup. This does not expose the host JVM. Nonblocking reads update Android's
+cached errno pointer so Dart can retry EAGAIN. For Realm growing a regular file on Mac, posix_fallocate
+uses F_PREALLOCATE and ftruncate. This emulates file growth, not arbitrary sparse hole allocation.
+
+For Dart TLS tests, use a trusted stock Android Emulator's public system roots in the checkout's
+`work/runtime/cacerts`. For example, with the directory absent and the Play AVD on port 5586:
+
+```bash
+adb -s emulator-5586 pull /apex/com.android.conscrypt/cacerts work/runtime/cacerts
+```
+
+The read-only Android resource mapping resolves the system and Conscrypt certificate directories
+to that directory. No host trust settings change. No roots ship with the checkout. Treat the copied
+roots as a snapshot and refresh them when changing Android images.
+
+Local smoke check on an Apple Silicon Mac with Flutter 3.50.2 and JDK 24, after setup, from the repo root
+(use a fresh fixture directory and a free port):
+
+```bash
+flutter create --platforms android work/flutter_counter
+(cd work/flutter_counter && flutter build apk --release --target-platform android-arm64)
+scripts/flutter-run.sh work/flutter_counter/build/app/outputs/flutter-apk/app-release.apk --headless --no-network --control 17643
+```
+
+In another terminal, after first frame:
+
+```bash
+python3 scripts/flutter-counter-check.py 17643 "$(mktemp -d)"
+python3 scripts/drive.py 17643 quit
+```
+
+The check assumes the standard 822 x 1782 phone and default counter layout. It checks title pixels, a change
+in the digit region after tapping +, and text in the rotated counter region. Inspect the images for the exact
+values. A separate release APK with a TextField and ListView accepted `Merhaba İstanbul 123` and scrolled.
+One development run crashed in HotSpot's CLDScanClosure during young GC at startup. The cause remains unknown.
+
+### Process-shared mutexes on macOS
+
+An Android ObjectBox store opening its LMDB environment needs pthread_mutexattr_setpshared.
+Returning ENOSYS prevents opening the store (ObjectBox 10199). A process-private Darwin mutex pointer
+cannot go in the mapped lock file. For normal process-shared mutexes bionic.c stores a marker and an
+atomic word inline, using shared address waits on macOS 14.4+ and short sleeps on older hosts. This
+covers lock, trylock, unlock and destroy. Process-shared recursive and error-checking types and
+condition waits with these mutexes return ENOTSUP. No owner-death recovery. Use a fresh test store
+rather than reusing a real device's lock file.
+
+Run `python3 scripts/shared-mutex-check.py` after `scripts/build-native.sh`. Two processes map the
+same file, contend on a mutex placed at 4 mod 8, and check visibility after handoff. A Flutter
+release app also opened its store and retained a selection after a full process restart.

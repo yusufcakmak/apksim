@@ -287,3 +287,9 @@ first call on the manager then crashed. The answers below were compared with an 
   `ShadowSimTelephony` (`TelephonyManager`, `TelecomManager`), `ShadowAnnouncedSmsManager.getSubscriptionId`, and a
   sticky `SIM_STATE_CHANGED = ABSENT` broadcast in `SystemBroadcasts` return consistent no-SIM answers
   (`NoSimTelephonyTest`).
+
+### Resource references
+
+Keep the leading @ removal in CppAssetManager2.GetResourceId when updating Robolectric. The type in
+a reference such as `@mipmap/ic_launcher` must take precedence over a caller's fallback type of
+`drawable`. Verified via a Flutter notification plugin initializing with an APK's mipmap icon.

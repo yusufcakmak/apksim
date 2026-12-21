@@ -393,10 +393,13 @@ static ssize_t net_sendto(int fd, const void *b, size_t n, int flags, const void
   return sendto(fd, b, n, msg_flags_a2m(flags), (struct sockaddr *)&m, mlen);
 }
 
+void bionic_set_errno(int host);
 static ssize_t net_recv(int fd, void *b, size_t n, int flags) {
   int s = nl_slot(fd);
   if (s >= 0) return nl_recv(s, b, n);
-  return recv(fd, b, n, msg_flags_a2m(flags));
+  ssize_t r = recv(fd, b, n, msg_flags_a2m(flags));
+  if (r < 0) bionic_set_errno(errno);
+  return r;
 }
 
 static ssize_t net_recvfrom(int fd, void *b, size_t n, int flags, void *a, socklen_t *alen) {
@@ -405,6 +408,7 @@ static ssize_t net_recvfrom(int fd, void *b, size_t n, int flags, void *a, sockl
   struct sockaddr_storage m;
   socklen_t mlen = sizeof m;
   ssize_t r = recvfrom(fd, b, n, msg_flags_a2m(flags), a ? (struct sockaddr *)&m : NULL, a ? &mlen : NULL);
+  if (r < 0) bionic_set_errno(errno);
   if (r >= 0 && a) addr_m2a(&m, mlen, a, alen);
   return r;
 }

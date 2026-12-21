@@ -33,6 +33,7 @@
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <zlib.h>
 
 // Query a context made current by Java (#811).
@@ -1115,7 +1116,10 @@ static const char *check_pipe2(void) {
     if (!(fcntl(p[i], F_GETFL) & O_NONBLOCK)) FAIL("pipe2: end %d is blocking", i);
   }
   char c = 0;
-  if (read(p[0], &c, 1) != -1 || errno != EAGAIN) FAIL("an empty non-blocking pipe2 read was not EAGAIN (errno %d)", errno);
+  volatile int *saved_errno = &errno;
+  *saved_errno = 0;
+  if (read(p[0], &c, 1) != -1 || *saved_errno != EAGAIN)
+    FAIL("an empty non-blocking pipe2 read was not EAGAIN (errno %d)", *saved_errno);
   if (write(p[1], "x", 1) != 1 || read(p[0], &c, 1) != 1 || c != 'x') FAIL("a byte did not go through the pipe");
   close(p[0]);
   close(p[1]);
@@ -1440,6 +1444,11 @@ static const char *check_bionic_extras(const char *dir) {
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) FAIL("open(%s): errno %d", path, errno);
   if (__pwrite_chk(fd, "hello\nworld\n", 12, 0, 12) != 12) FAIL("__pwrite_chk: errno %d", errno);
+  if (posix_fallocate(fd, -1, 10) != EINVAL) FAIL("posix_fallocate accepted negative offset");
+  if (posix_fallocate(fd, 12, 8192)) FAIL("posix_fallocate failed to extend");
+  struct stat st;
+  if (posix_fallocate(fd, 0, 4) || fstat(fd, &st) || st.st_size != 8204) FAIL("posix_fallocate changed size");
+  if (lseek(fd, 0, SEEK_CUR) != 0) FAIL("posix_fallocate moved offset");
   memset(got, 0, sizeof got);
   if (__pread_chk(fd, got, 5, 6, sizeof got) != 5 || strcmp(got, "world")) FAIL("__pread_chk read '%s' (errno %d)", got, errno);
   close(fd);
@@ -1495,6 +1504,18 @@ static void on_prop(void *cookie, const char *name, const char *value, uint32_t 
 static const char *check_properties(void) {
   if (__system_property_find("apksim.no.such.property") != NULL) FAIL("an absent property was found");
   char got[PROP_VALUE_MAX];
+  int display_len = __system_property_get("ro.build.display.id", got);
+  const prop_info *display = __system_property_find("ro.build.display.id");
+  if (display) {
+    struct stat st;
+    char exe[5] = {0};
+    if (!strcmp(got, "apksim") && (lstat("/proc/self/exe", &st) || !S_ISLNK(st.st_mode)
+        || readlink("/proc/self/exe", exe, 4) != 4 || strcmp(exe, "/sys"))) FAIL("missing Android executable link");
+    int count = 0;
+    __system_property_read_callback(display, on_prop, &count);
+    if (count != 1 || !display_len || strcmp(prop_name, "ro.build.display.id") || strcmp(prop_value, got))
+      FAIL("display id reads disagree");
+  } else if (display_len) FAIL("display id missing from find");
   int len = __system_property_get("ro.build.version.sdk", got);
   const prop_info *pi = __system_property_find("ro.build.version.sdk");
   if (!pi) return len == 0 ? "ok" : "ro.build.version.sdk: __system_property_get has a value find does not find";

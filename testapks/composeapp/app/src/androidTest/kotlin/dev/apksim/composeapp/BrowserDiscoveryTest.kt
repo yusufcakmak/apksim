@@ -31,6 +31,8 @@ class BrowserDiscoveryTest {
     val probes = listOf(
       Uri.parse("http://www.example.com"),
       Uri.parse("https://www.example.com"),
+      Uri.parse("https://news.example.org/terms?lang=en#section"),
+      Uri.parse("http://example.net:8080/path"),
       Uri.fromParts("http", "", null), // AppAuth's BrowserSelector
     )
     for (data in probes) for (browsable in listOf(false, true)) {
@@ -43,6 +45,9 @@ class BrowserDiscoveryTest {
       val info = pm.getPackageInfo(found[0].activityInfo.packageName, PackageManager.GET_SIGNATURES)
       assertNotNull(info.signatures)
     }
+    @Suppress("DEPRECATION")
+    val unknown = pm.queryIntentActivities(probe(Uri.parse("unregistered-test://example.org"), true), 0)
+    assertTrue(unknown.none { it.activityInfo.packageName == "com.android.chrome" })
     val tabs = pm.queryIntentServices(Intent("android.support.customtabs.action.CustomTabsService"), 0)
     assertTrue(tabs.isEmpty())
   }

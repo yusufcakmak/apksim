@@ -54,6 +54,9 @@ a graphics context and present frames. We can check these pieces independently.
 | Run native EGL and GLES | Draw a textured triangle from an APK's native library. Check that [native extension queries](https://github.com/aglose/apksim/issues/897) use the current context. Rotate, pause and resume. Verify the pixels on macOS and in a headless Linux capture. |
 | Keep frames visible under load | Compare a recorded animation with the live view and browser preview. Measure missed frames at 60 and 120 Hz on a Mac, input latency and memory after repeated surface recreation. Keep startup and UI test costs stable for apps that never use GLES. |
 
+**Fork status.** ARM64 release APKs can opt into [software rendering](internals/native.md#experimental-flutter-software-rendering)
+on Apple Silicon. Local text and scrolling checks passed. The LocalSend journey and native EGL remain open.
+
 **First app target.** Run a Flutter release build, enter text and scroll, then complete
 [LocalSend's offline Send task](../scripts/journeys/localsend/send.json). Check fonts, Dart
 startup, input and accessibility separately. A rendered frame alone leaves those untested.
